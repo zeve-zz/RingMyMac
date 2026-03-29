@@ -51,7 +51,7 @@ final class SlapDetector {
 
         // Step 2: Find and open the accelerometer device (AppleSPUHIDDevice with usage=3)
         guard let device = findAccelerometer() else {
-            postStatus("ERROR: Could not find accelerometer device")
+            postStatus("Your Mac does not support Knocking.\nTo initiate a Ring, click the ✊ in the menubar and click \"Trigger Knock\".")
             return
         }
         self.device = device

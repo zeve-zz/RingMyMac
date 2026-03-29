@@ -4,42 +4,40 @@ import AVFoundation
 final class SettingsWindow: NSWindowController {
     private let detector: SlapDetector
 
-    // Status
-    private let statusLabel = NSTextField(wrappingLabelWithString: "Starting...")
+    private let statusLabel = NSTextField(labelWithString: "")
     private let slapCountLabel = NSTextField(labelWithString: "Knocks: 0")
-
-    // Settings controls
     private let soundPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let callerRandomRadio = NSButton(radioButtonWithTitle: "Random", target: nil, action: nil)
-    private let callerCustomRadio = NSButton(radioButtonWithTitle: "Custom:", target: nil, action: nil)
+    private let callerCustomRadio = NSButton(radioButtonWithTitle: "Custom", target: nil, action: nil)
     private let callerTextField = NSTextField()
     private let thresholdSlider = NSSlider()
     private let thresholdValueLabel = NSTextField(labelWithString: "")
+    private let knockTestBar = NSProgressIndicator()
+    private let knockTestLabel = NSTextField(labelWithString: "Knock to test")
     private let cooldownSlider = NSSlider()
     private let cooldownValueLabel = NSTextField(labelWithString: "")
     private let delaySlider = NSSlider()
     private let delayValueLabel = NSTextField(labelWithString: "")
     private let ringDurationSlider = NSSlider()
     private let ringDurationValueLabel = NSTextField(labelWithString: "")
-
-    // Countdown
     private let countdownLabel = NSTextField(labelWithString: "")
     private let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
     private let skipButton = NSButton(title: "Play Now", target: nil, action: nil)
     private var countdownTimer: Timer?
     private var countdownRemaining: Double = 0
 
-    // Debug (hidden by default)
+    // Detection views (hidden when no accelerometer)
+    private var detectionViews: [NSView] = []
+
+    // Debug
     private var debugViews: [NSView] = []
     private let xLabel = NSTextField(labelWithString: "X: --")
     private let yLabel = NSTextField(labelWithString: "Y: --")
     private let zLabel = NSTextField(labelWithString: "Z: --")
     private let magLabel = NSTextField(labelWithString: "Magnitude: --")
-    private let deltaLabel = NSTextField(labelWithString: "Delta: --")
-    private let peakLabel = NSTextField(labelWithString: "Peak delta: --")
+    private let deltaLabel = NSTextField(labelWithString: "Peak: --")
     private let reportCountLabel = NSTextField(labelWithString: "Reports: 0")
     private let rawHexLabel = NSTextField(wrappingLabelWithString: "Raw: --")
-    private let deltaBar = NSProgressIndicator()
     private let logView = NSTextView()
     private var debugVisible = false
 
@@ -52,17 +50,15 @@ final class SettingsWindow: NSWindowController {
 
     init(detector: SlapDetector) {
         self.detector = detector
-
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 440, height: 420),
-            styleMask: [.titled, .closable, .resizable, .miniaturizable],
+        let w = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 340, height: 520),
+            styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered, defer: false
         )
-        window.title = "RingMyMac Settings"
-        window.center()
-        window.isReleasedWhenClosed = false
-
-        super.init(window: window)
+        w.title = "RingMyMac Settings"
+        w.center()
+        w.isReleasedWhenClosed = false
+        super.init(window: w)
         loadSettings()
         setupUI()
         bindDetector()
@@ -76,236 +72,228 @@ final class SettingsWindow: NSWindowController {
     }
 
     private func setupUI() {
-        guard let contentView = window?.contentView else { return }
+        guard let cv = window?.contentView else { return }
+        cv.wantsLayer = true
 
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 6
+        stack.spacing = 0
         stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
-
-        let scroll = NSScrollView()
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
-        contentView.addSubview(scroll)
+        cv.addSubview(stack)
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: contentView.topAnchor),
-            scroll.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-        ])
-        let clip = NSClipView()
-        clip.documentView = stack
-        clip.drawsBackground = false
-        scroll.contentView = clip
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: clip.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: cv.topAnchor, constant: 16),
+            stack.leadingAnchor.constraint(equalTo: cv.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: cv.trailingAnchor, constant: -20),
         ])
 
-        // Status + knock count
-        statusLabel.font = .boldSystemFont(ofSize: 13)
-        statusLabel.preferredMaxLayoutWidth = 400
+        // Status
+        statusLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        statusLabel.textColor = .labelColor
+        statusLabel.preferredMaxLayoutWidth = 300
+        statusLabel.lineBreakMode = .byWordWrapping
+        statusLabel.maximumNumberOfLines = 0
         stack.addArrangedSubview(statusLabel)
-        slapCountLabel.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        addSpacer(4, to: stack)
+        slapCountLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        slapCountLabel.textColor = .secondaryLabelColor
         stack.addArrangedSubview(slapCountLabel)
+        detectionViews.append(slapCountLabel)
+        addSpacer(12, to: stack)
         stack.addArrangedSubview(makeSep())
+        addSpacer(12, to: stack)
 
-        // === Sound ===
-        addBold("Sound", to: stack)
+        // Sound
+        addSection("Incoming Call Type", to: stack)
         let savedSound = Settings.soundName
-        for (i, sound) in Settings.availableSounds.enumerated() {
-            soundPopup.addItem(withTitle: sound.label)
-            if sound.name == savedSound { soundPopup.selectItem(at: i) }
+        for (i, s) in Settings.availableSounds.enumerated() {
+            soundPopup.addItem(withTitle: s.label)
+            if s.name == savedSound { soundPopup.selectItem(at: i) }
         }
-        soundPopup.target = self
-        soundPopup.action = #selector(soundChanged)
+        soundPopup.target = self; soundPopup.action = #selector(soundChanged)
         let previewBtn = NSButton(title: "Preview", target: self, action: #selector(previewSound))
-        previewBtn.bezelStyle = .rounded
-        stack.addArrangedSubview(NSStackView(views: [soundPopup, previewBtn]))
-        stack.addArrangedSubview(makeSep())
+        previewBtn.bezelStyle = .rounded; previewBtn.controlSize = .small
+        let soundRow = NSStackView(views: [soundPopup, previewBtn])
+        soundRow.spacing = 8
+        stack.addArrangedSubview(soundRow)
+        addSpacer(12, to: stack)
 
-        // === Caller Name ===
-        addBold("Caller Name", to: stack)
-
-        callerRandomRadio.target = self
-        callerRandomRadio.action = #selector(callerModeChanged)
-        callerCustomRadio.target = self
-        callerCustomRadio.action = #selector(callerModeChanged)
-
-        if Settings.useRandomCaller {
-            callerRandomRadio.state = .on
-            callerCustomRadio.state = .off
-        } else {
-            callerRandomRadio.state = .off
-            callerCustomRadio.state = .on
-        }
-
+        // Caller
+        addSection("Caller Name", to: stack)
+        callerRandomRadio.target = self; callerRandomRadio.action = #selector(callerModeChanged)
+        callerCustomRadio.target = self; callerCustomRadio.action = #selector(callerModeChanged)
+        callerRandomRadio.controlSize = .small; callerCustomRadio.controlSize = .small
+        callerRandomRadio.state = Settings.useRandomCaller ? .on : .off
+        callerCustomRadio.state = Settings.useRandomCaller ? .off : .on
         stack.addArrangedSubview(callerRandomRadio)
+        addSpacer(4, to: stack)
 
         callerTextField.placeholderString = "Enter name..."
         callerTextField.stringValue = Settings.callerName
         callerTextField.isEnabled = !Settings.useRandomCaller
+        callerTextField.controlSize = .small
+        callerTextField.font = .systemFont(ofSize: 12)
         callerTextField.translatesAutoresizingMaskIntoConstraints = false
-        callerTextField.widthAnchor.constraint(equalToConstant: 200).isActive = true
-        callerTextField.target = self
-        callerTextField.action = #selector(callerTextChanged)
-
+        callerTextField.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        callerTextField.target = self; callerTextField.action = #selector(callerTextChanged)
         let customRow = NSStackView(views: [callerCustomRadio, callerTextField])
-        customRow.spacing = 8
+        customRow.spacing = 6
         stack.addArrangedSubview(customRow)
+        addSpacer(12, to: stack)
         stack.addArrangedSubview(makeSep())
+        addSpacer(12, to: stack)
 
-        // === Knock Threshold ===
-        addBold("Knock Threshold (higher = less sensitive)", to: stack)
-        thresholdSlider.minValue = 0.01; thresholdSlider.maxValue = 1.0
-        thresholdSlider.doubleValue = Settings.threshold
-        thresholdSlider.target = self; thresholdSlider.action = #selector(thresholdChanged)
-        thresholdSlider.translatesAutoresizingMaskIntoConstraints = false
-        thresholdSlider.widthAnchor.constraint(equalToConstant: 280).isActive = true
-        thresholdValueLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        thresholdValueLabel.stringValue = String(format: "%.2f", Settings.threshold)
-        stack.addArrangedSubview(NSStackView(views: [thresholdSlider, thresholdValueLabel]))
+        // Sensitivity (hidden when no accelerometer)
+        let detStartIdx = stack.arrangedSubviews.count
+        addSection("Detection", to: stack)
+        addSliderRow("Threshold", slider: thresholdSlider, label: thresholdValueLabel,
+                     min: 0.01, max: 1.0, value: Settings.threshold,
+                     format: "%.2f", action: #selector(thresholdChanged), to: stack)
+        addSpacer(6, to: stack)
+        addSliderRow("Cooldown", slider: cooldownSlider, label: cooldownValueLabel,
+                     min: 0.05, max: 2.0, value: Settings.cooldown,
+                     format: "%.2fs", action: #selector(cooldownChanged), to: stack)
+        addSpacer(8, to: stack)
 
-        // === Cooldown ===
-        addBold("Cooldown (seconds between knocks)", to: stack)
-        cooldownSlider.minValue = 0.05; cooldownSlider.maxValue = 2.0
-        cooldownSlider.doubleValue = Settings.cooldown
-        cooldownSlider.target = self; cooldownSlider.action = #selector(cooldownChanged)
-        cooldownSlider.translatesAutoresizingMaskIntoConstraints = false
-        cooldownSlider.widthAnchor.constraint(equalToConstant: 280).isActive = true
-        cooldownValueLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        cooldownValueLabel.stringValue = String(format: "%.2f", Settings.cooldown)
-        stack.addArrangedSubview(NSStackView(views: [cooldownSlider, cooldownValueLabel]))
+        // Knock test
+        knockTestLabel.font = .systemFont(ofSize: 11)
+        knockTestLabel.textColor = .secondaryLabelColor
+        stack.addArrangedSubview(knockTestLabel)
+        addSpacer(2, to: stack)
+        knockTestBar.isIndeterminate = false
+        knockTestBar.minValue = 0; knockTestBar.maxValue = 1.0; knockTestBar.doubleValue = 0
+        knockTestBar.controlSize = .small
+        knockTestBar.translatesAutoresizingMaskIntoConstraints = false
+        knockTestBar.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        stack.addArrangedSubview(knockTestBar)
+
+        addSpacer(12, to: stack)
         stack.addArrangedSubview(makeSep())
+        addSpacer(12, to: stack)
 
-        // === Delay before ring ===
-        addBold("Delay Before Ring (seconds)", to: stack)
-        delaySlider.minValue = 1; delaySlider.maxValue = 30
-        delaySlider.doubleValue = Settings.delay
-        delaySlider.target = self; delaySlider.action = #selector(delayChanged)
-        delaySlider.translatesAutoresizingMaskIntoConstraints = false
-        delaySlider.widthAnchor.constraint(equalToConstant: 280).isActive = true
-        delayValueLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        delayValueLabel.stringValue = "\(Int(Settings.delay))s"
-        stack.addArrangedSubview(NSStackView(views: [delaySlider, delayValueLabel]))
+        // Track all detection views so we can hide them
+        for i in detStartIdx..<stack.arrangedSubviews.count {
+            detectionViews.append(stack.arrangedSubviews[i])
+        }
 
-        // === Ring duration ===
-        addBold("Ring For (seconds, unless accepted/declined)", to: stack)
-        ringDurationSlider.minValue = 5; ringDurationSlider.maxValue = 120
-        ringDurationSlider.doubleValue = Settings.ringDuration
-        ringDurationSlider.target = self; ringDurationSlider.action = #selector(ringDurationChanged)
-        ringDurationSlider.translatesAutoresizingMaskIntoConstraints = false
-        ringDurationSlider.widthAnchor.constraint(equalToConstant: 280).isActive = true
-        ringDurationValueLabel.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
-        ringDurationValueLabel.stringValue = "\(Int(Settings.ringDuration))s"
-        stack.addArrangedSubview(NSStackView(views: [ringDurationSlider, ringDurationValueLabel]))
+        // Timing
+        addSection("Timing", to: stack)
+        addSliderRow("Delay before ring", slider: delaySlider, label: delayValueLabel,
+                     min: 1, max: 30, value: Settings.delay,
+                     format: "%.0fs", action: #selector(delayChanged), to: stack)
+        addSpacer(6, to: stack)
+        addSliderRow("Ring duration", slider: ringDurationSlider, label: ringDurationValueLabel,
+                     min: 5, max: 120, value: Settings.ringDuration,
+                     format: "%.0fs", action: #selector(ringDurationChanged), to: stack)
+        addSpacer(12, to: stack)
         stack.addArrangedSubview(makeSep())
+        addSpacer(10, to: stack)
 
-        // === Countdown display ===
-        countdownLabel.font = .monospacedSystemFont(ofSize: 18, weight: .bold)
+        // Countdown
+        countdownLabel.font = .monospacedSystemFont(ofSize: 16, weight: .bold)
         countdownLabel.textColor = .systemOrange
         stack.addArrangedSubview(countdownLabel)
 
         cancelButton.target = self; cancelButton.action = #selector(cancelCountdown)
-        cancelButton.bezelStyle = .rounded; cancelButton.isHidden = true
+        cancelButton.bezelStyle = .rounded; cancelButton.controlSize = .small; cancelButton.isHidden = true
         skipButton.target = self; skipButton.action = #selector(skipToPlay)
-        skipButton.bezelStyle = .rounded; skipButton.isHidden = true
-        stack.addArrangedSubview(NSStackView(views: [cancelButton, skipButton]))
+        skipButton.bezelStyle = .rounded; skipButton.controlSize = .small; skipButton.isHidden = true
+        let countdownRow = NSStackView(views: [cancelButton, skipButton])
+        countdownRow.spacing = 8
+        stack.addArrangedSubview(countdownRow)
+        addSpacer(8, to: stack)
 
-        // === Debug toggle ===
-        let debugToggle = NSButton(title: "Show Debug Info", target: self, action: #selector(toggleDebug))
-        debugToggle.bezelStyle = .rounded
+        // Debug toggle
+        let debugToggle = NSButton(title: "Show Debug", target: self, action: #selector(toggleDebug))
+        debugToggle.bezelStyle = .rounded; debugToggle.controlSize = .small
         debugToggle.setButtonType(.pushOnPushOff)
         stack.addArrangedSubview(debugToggle)
+        addSpacer(8, to: stack)
 
-        // === Debug section (hidden) ===
+        // Debug section
         let debugSep = makeSep()
-        stack.addArrangedSubview(debugSep)
-        debugViews.append(debugSep)
+        stack.addArrangedSubview(debugSep); debugViews.append(debugSep)
 
-        let debugTitle = NSTextField(labelWithString: "Accelerometer Debug")
-        debugTitle.font = .boldSystemFont(ofSize: 12)
-        stack.addArrangedSubview(debugTitle)
-        debugViews.append(debugTitle)
+        let sp = NSView(); sp.translatesAutoresizingMaskIntoConstraints = false
+        sp.heightAnchor.constraint(equalToConstant: 8).isActive = true
+        stack.addArrangedSubview(sp); debugViews.append(sp)
 
-        for label in [reportCountLabel, xLabel, yLabel, zLabel, magLabel, deltaLabel, peakLabel] {
-            label.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-            stack.addArrangedSubview(label)
-            debugViews.append(label)
+        for lbl in [reportCountLabel, xLabel, yLabel, zLabel, magLabel, deltaLabel] {
+            lbl.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
+            lbl.textColor = .secondaryLabelColor
+            stack.addArrangedSubview(lbl); debugViews.append(lbl)
         }
 
-        deltaBar.isIndeterminate = false
-        deltaBar.minValue = 0; deltaBar.maxValue = 1.0; deltaBar.doubleValue = 0
-        deltaBar.translatesAutoresizingMaskIntoConstraints = false
-        deltaBar.heightAnchor.constraint(equalToConstant: 8).isActive = true
-        deltaBar.widthAnchor.constraint(equalToConstant: 380).isActive = true
-        stack.addArrangedSubview(deltaBar)
-        debugViews.append(deltaBar)
-
-        let hexTitle = NSTextField(labelWithString: "Raw HID Report")
-        hexTitle.font = .boldSystemFont(ofSize: 12)
-        stack.addArrangedSubview(hexTitle)
-        debugViews.append(hexTitle)
-
-        rawHexLabel.font = .monospacedSystemFont(ofSize: 9, weight: .regular)
-        rawHexLabel.preferredMaxLayoutWidth = 400
-        rawHexLabel.maximumNumberOfLines = 0
-        stack.addArrangedSubview(rawHexLabel)
-        debugViews.append(rawHexLabel)
-
-        let logTitle = NSTextField(labelWithString: "Event Log")
-        logTitle.font = .boldSystemFont(ofSize: 12)
-        stack.addArrangedSubview(logTitle)
-        debugViews.append(logTitle)
+        rawHexLabel.font = .monospacedSystemFont(ofSize: 8, weight: .regular)
+        rawHexLabel.textColor = .tertiaryLabelColor
+        rawHexLabel.preferredMaxLayoutWidth = 340
+        rawHexLabel.maximumNumberOfLines = 2
+        stack.addArrangedSubview(rawHexLabel); debugViews.append(rawHexLabel)
 
         let logScroll = NSScrollView()
         logScroll.documentView = logView
         logScroll.hasVerticalScroller = true
         logScroll.translatesAutoresizingMaskIntoConstraints = false
-        logScroll.heightAnchor.constraint(equalToConstant: 100).isActive = true
-        logScroll.widthAnchor.constraint(equalToConstant: 400).isActive = true
+        logScroll.heightAnchor.constraint(equalToConstant: 80).isActive = true
+        logScroll.widthAnchor.constraint(equalToConstant: 300).isActive = true
         logView.isEditable = false
-        logView.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
+        logView.font = .monospacedSystemFont(ofSize: 9, weight: .regular)
         logView.backgroundColor = .textBackgroundColor
-        stack.addArrangedSubview(logScroll)
-        debugViews.append(logScroll)
+        stack.addArrangedSubview(logScroll); debugViews.append(logScroll)
 
-        // Hide debug by default
         for v in debugViews { v.isHidden = true }
     }
 
-    private func addBold(_ text: String, to stack: NSStackView) {
-        let l = NSTextField(labelWithString: text)
-        l.font = .boldSystemFont(ofSize: 12)
+    // MARK: - UI Helpers
+
+    private func addSection(_ title: String, to stack: NSStackView) {
+        let l = NSTextField(labelWithString: title)
+        l.font = .systemFont(ofSize: 12, weight: .semibold)
+        l.textColor = .labelColor
         stack.addArrangedSubview(l)
+        addSpacer(4, to: stack)
+    }
+
+    private func addSliderRow(_ title: String, slider: NSSlider, label: NSTextField,
+                              min: Double, max: Double, value: Double,
+                              format: String, action: Selector, to stack: NSStackView) {
+        let titleLabel = NSTextField(labelWithString: title)
+        titleLabel.font = .systemFont(ofSize: 11); titleLabel.textColor = .secondaryLabelColor
+        stack.addArrangedSubview(titleLabel)
+        addSpacer(2, to: stack)
+
+        slider.minValue = min; slider.maxValue = max; slider.doubleValue = value
+        slider.target = self; slider.action = action; slider.controlSize = .small
+        slider.translatesAutoresizingMaskIntoConstraints = false
+        slider.widthAnchor.constraint(equalToConstant: 210).isActive = true
+        label.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        label.textColor = .secondaryLabelColor
+        label.stringValue = String(format: format, value)
+        let row = NSStackView(views: [slider, label]); row.spacing = 8
+        stack.addArrangedSubview(row)
+    }
+
+    private func addSpacer(_ height: CGFloat, to stack: NSStackView) {
+        let v = NSView(); v.translatesAutoresizingMaskIntoConstraints = false
+        v.heightAnchor.constraint(equalToConstant: height).isActive = true
+        stack.addArrangedSubview(v)
     }
 
     private func makeSep() -> NSView { let s = NSBox(); s.boxType = .separator; return s }
 
-    // MARK: - Debug toggle
-
     @objc private func toggleDebug(_ sender: NSButton) {
         debugVisible = sender.state == .on
-        sender.title = debugVisible ? "Hide Debug Info" : "Show Debug Info"
+        sender.title = debugVisible ? "Hide Debug" : "Show Debug"
         for v in debugViews { v.isHidden = !debugVisible }
-        // Resize window
-        if debugVisible {
-            window?.setContentSize(NSSize(width: 440, height: 780))
-        } else {
-            window?.setContentSize(NSSize(width: 440, height: 420))
-        }
+        window?.setContentSize(NSSize(width: 340, height: debugVisible ? 700 : 520))
     }
 
     // MARK: - Sound
 
     private func selectedSoundName() -> String {
-        let idx = soundPopup.indexOfSelectedItem
-        guard idx >= 0, idx < Settings.availableSounds.count else { return "Tink" }
-        return Settings.availableSounds[idx].name
+        let i = soundPopup.indexOfSelectedItem
+        guard i >= 0, i < Settings.availableSounds.count else { return "FaceTime" }
+        return Settings.availableSounds[i].name
     }
 
     @objc private func soundChanged() { Settings.soundName = selectedSoundName() }
@@ -319,16 +307,12 @@ final class SettingsWindow: NSWindowController {
         Settings.useRandomCaller = isRandom
     }
 
-    @objc private func callerTextChanged() {
-        Settings.callerName = callerTextField.stringValue
-    }
+    @objc private func callerTextChanged() { Settings.callerName = callerTextField.stringValue }
 
     private func currentCallerName() -> String {
-        if Settings.useRandomCaller {
-            return Settings.randomCallerName()
-        }
-        let name = callerTextField.stringValue.trimmingCharacters(in: .whitespaces)
-        return name.isEmpty ? "Unknown" : name
+        if Settings.useRandomCaller { return Settings.randomCallerName() }
+        let n = callerTextField.stringValue.trimmingCharacters(in: .whitespaces)
+        return n.isEmpty ? "Unknown" : n
     }
 
     private func playSound() {
@@ -337,34 +321,23 @@ final class SettingsWindow: NSWindowController {
             let path = "/System/Library/PrivateFrameworks/ToneLibrary.framework/Versions/A/Resources/Ringtones/Opening.m4r"
             playFile(at: URL(fileURLWithPath: path), loop: true)
         } else if name == "TeamsRing" {
-            if let url = teamsRingURL() {
-                playFile(at: url, loop: true)
-            } else {
-                NSSound(named: "Tink")?.play()
-                appendLog("WARNING: teams-ring.mp3 not found in bundle")
-            }
+            if let url = teamsRingURL() { playFile(at: url, loop: true) }
+            else { NSSound(named: "Tink")?.play() }
         } else {
             NSSound(named: NSSound.Name(name))?.play()
         }
-        appendLog("Sound: \(name)")
     }
 
     private func teamsRingURL() -> URL? {
-        // SPM resource bundle: look for RingMyMac_RingMyMac.bundle inside app Resources
-        let bundlePath = Bundle.main.bundlePath
-        let candidates = [
-            "\(bundlePath)/Contents/Resources/RingMyMac_RingMyMac.bundle/Resources/teams-ring.mp3",
-            "\(bundlePath)/../Resources/RingMyMac_RingMyMac.bundle/Resources/teams-ring.mp3",
-        ]
-        for path in candidates {
-            let url = URL(fileURLWithPath: path)
-            if FileManager.default.fileExists(atPath: url.path) {
-                return url
-            }
+        let bp = Bundle.main.bundlePath
+        for p in [
+            "\(bp)/Contents/Resources/RingMyMac_RingMyMac.bundle/Resources/teams-ring.mp3",
+            "\(bp)/../Resources/RingMyMac_RingMyMac.bundle/Resources/teams-ring.mp3",
+        ] {
+            if FileManager.default.fileExists(atPath: p) { return URL(fileURLWithPath: p) }
         }
-        // Also check Bundle.module for swift run
-        if let resBundle = Bundle(path: "\(bundlePath)/RingMyMac_RingMyMac.bundle") ?? Bundle(path: "\(Bundle.main.resourcePath ?? "")/RingMyMac_RingMyMac.bundle") {
-            return resBundle.url(forResource: "teams-ring", withExtension: "mp3", subdirectory: "Resources")
+        if let rb = Bundle(path: "\(Bundle.main.resourcePath ?? "")/RingMyMac_RingMyMac.bundle") {
+            return rb.url(forResource: "teams-ring", withExtension: "mp3", subdirectory: "Resources")
         }
         return nil
     }
@@ -374,9 +347,7 @@ final class SettingsWindow: NSWindowController {
             audioPlayer = try AVAudioPlayer(contentsOf: url)
             audioPlayer?.numberOfLoops = loop ? -1 : 0
             audioPlayer?.play()
-        } catch {
-            NSSound(named: "Tink")?.play()
-        }
+        } catch { NSSound(named: "Tink")?.play() }
     }
 
     private func showIncomingCall() {
@@ -384,18 +355,9 @@ final class SettingsWindow: NSWindowController {
         let soundName = selectedSoundName()
         let callType: CallType = soundName == "TeamsRing" ? .teams : .facetime
         let cw = IncomingCallWindow(callerName: currentCallerName(), callType: callType)
-        cw.onAccept = { [weak self] in
-            self?.audioPlayer?.stop()
-            self?.appendLog("Call accepted")
-        }
-        cw.onDecline = { [weak self] in
-            self?.audioPlayer?.stop()
-            self?.appendLog("Call declined")
-        }
-        cw.onTimeout = { [weak self] in
-            self?.audioPlayer?.stop()
-            self?.appendLog("Call timed out (no answer)")
-        }
+        cw.onAccept = { [weak self] in self?.audioPlayer?.stop(); self?.appendLog("Call accepted") }
+        cw.onDecline = { [weak self] in self?.audioPlayer?.stop(); self?.appendLog("Call declined") }
+        cw.onTimeout = { [weak self] in self?.audioPlayer?.stop(); self?.appendLog("Call timed out") }
         cw.show(ringDuration: Settings.ringDuration)
         callWindow = cw
     }
@@ -405,84 +367,77 @@ final class SettingsWindow: NSWindowController {
     private func startCountdown() {
         countdownTimer?.invalidate()
         countdownRemaining = delaySlider.doubleValue
-        cancelButton.isHidden = false
-        skipButton.isHidden = false
+        cancelButton.isHidden = false; skipButton.isHidden = false
         updateCountdownDisplay()
-
         countdownTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             self.countdownRemaining -= 0.1
-            if self.countdownRemaining <= 0 {
-                self.stopCountdown()
-                self.showIncomingCall()
-            } else {
-                self.updateCountdownDisplay()
-            }
+            if self.countdownRemaining <= 0 { self.stopCountdown(); self.showIncomingCall() }
+            else { self.updateCountdownDisplay() }
         }
     }
 
     private func updateCountdownDisplay() {
-        countdownLabel.stringValue = String(format: "Playing in %.1fs...", countdownRemaining)
+        countdownLabel.stringValue = String(format: "Ringing in %.1fs...", countdownRemaining)
         onCountdownUpdate?(String(format: "%.0fs", ceil(countdownRemaining)))
     }
 
     private func stopCountdown() {
-        countdownTimer?.invalidate()
-        countdownTimer = nil
+        countdownTimer?.invalidate(); countdownTimer = nil
         countdownLabel.stringValue = ""
-        cancelButton.isHidden = true
-        skipButton.isHidden = true
+        cancelButton.isHidden = true; skipButton.isHidden = true
         onCountdownUpdate?(nil)
     }
 
     func simulateKnock() {
         detector.slapCount += 1
         slapCountLabel.stringValue = "Knocks: \(detector.slapCount)"
-        appendLog(String(format: "KNOCK #%d (manual trigger)", detector.slapCount))
+        appendLog("KNOCK #\(detector.slapCount) (manual)")
         startCountdown()
     }
 
-    @objc private func cancelCountdown() {
-        stopCountdown()
-        appendLog("Countdown cancelled")
-    }
+    @objc private func cancelCountdown() { stopCountdown(); appendLog("Cancelled") }
+    @objc private func skipToPlay() { countdownTimer?.invalidate(); stopCountdown(); showIncomingCall() }
 
-    @objc private func skipToPlay() {
-        countdownTimer?.invalidate()
-        countdownTimer = nil
-        stopCountdown()
-        showIncomingCall()
-    }
-
-    // MARK: - Detector Binding
+    // MARK: - Detector
 
     private func bindDetector() {
         detector.onStatus = { [weak self] msg in
-            self?.statusLabel.stringValue = msg
-            self?.appendLog("STATUS: \(msg)")
+            guard let self = self else { return }
+            self.statusLabel.stringValue = msg
+            self.appendLog(msg)
+            if msg.contains("does not support") {
+                for v in self.detectionViews { v.isHidden = true }
+                self.window?.setContentSize(NSSize(width: 340, height: 360))
+            }
         }
-
         detector.onReading = { [weak self] r in
-            guard let self = self, self.debugVisible else { return }
+            guard let self = self else { return }
+
+            // Always update knock test bar
+            let ratio = min(r.magnitude / self.detector.threshold, 1.0)
+            self.knockTestBar.doubleValue = ratio
+            if r.magnitude > self.detector.threshold {
+                self.knockTestLabel.stringValue = String(format: "Knock detected! (%.3fg)", r.magnitude)
+                self.knockTestLabel.textColor = .systemGreen
+            } else {
+                self.knockTestLabel.stringValue = String(format: "Knock to test (%.3fg / %.2f)", r.magnitude, self.detector.threshold)
+                self.knockTestLabel.textColor = .secondaryLabelColor
+            }
+
+            guard self.debugVisible else { return }
             self.reportCountLabel.stringValue = "Reports: \(r.reportCount)"
             self.xLabel.stringValue = String(format: "X: %+.4f g", r.x)
             self.yLabel.stringValue = String(format: "Y: %+.4f g", r.y)
             self.zLabel.stringValue = String(format: "Z: %+.4f g", r.z)
-            self.magLabel.stringValue = String(format: "Magnitude: %.4f g", r.magnitude)
+            self.magLabel.stringValue = String(format: "Mag: %.4f g", r.magnitude)
             self.deltaLabel.stringValue = String(format: "Peak: %.4f g", r.delta)
             self.rawHexLabel.stringValue = r.rawHex
-
-            if r.delta > self.peakDelta {
-                self.peakDelta = r.delta
-                self.peakLabel.stringValue = String(format: "Peak delta: %.4f g", self.peakDelta)
-            }
-            self.deltaBar.doubleValue = min(max(r.delta, 0) / self.detector.threshold, 1.0)
         }
-
         detector.onSlap = { [weak self] in
             guard let self = self else { return }
             self.slapCountLabel.stringValue = "Knocks: \(self.detector.slapCount)"
-            self.appendLog(String(format: "KNOCK #%d (peak=%.4f)", self.detector.slapCount, self.peakDelta))
+            self.appendLog("KNOCK #\(self.detector.slapCount)")
             self.startCountdown()
         }
     }
@@ -495,29 +450,26 @@ final class SettingsWindow: NSWindowController {
         logView.scrollToEndOfDocument(nil)
     }
 
-    // MARK: - Settings changes
+    // MARK: - Settings
 
     @objc private func thresholdChanged() {
-        let val = thresholdSlider.doubleValue
-        detector.threshold = val; Settings.threshold = val
-        thresholdValueLabel.stringValue = String(format: "%.2f", val)
+        let v = thresholdSlider.doubleValue
+        detector.threshold = v; Settings.threshold = v
+        thresholdValueLabel.stringValue = String(format: "%.2f", v)
     }
-
     @objc private func cooldownChanged() {
-        let val = cooldownSlider.doubleValue
-        detector.cooldown = val; Settings.cooldown = val
-        cooldownValueLabel.stringValue = String(format: "%.2f", val)
+        let v = cooldownSlider.doubleValue
+        detector.cooldown = v; Settings.cooldown = v
+        cooldownValueLabel.stringValue = String(format: "%.2fs", v)
     }
-
     @objc private func ringDurationChanged() {
-        let val = round(ringDurationSlider.doubleValue)
-        ringDurationSlider.doubleValue = val; Settings.ringDuration = val
-        ringDurationValueLabel.stringValue = "\(Int(val))s"
+        let v = round(ringDurationSlider.doubleValue)
+        ringDurationSlider.doubleValue = v; Settings.ringDuration = v
+        ringDurationValueLabel.stringValue = "\(Int(v))s"
     }
-
     @objc private func delayChanged() {
-        let val = round(delaySlider.doubleValue)
-        delaySlider.doubleValue = val; Settings.delay = val
-        delayValueLabel.stringValue = "\(Int(val))s"
+        let v = round(delaySlider.doubleValue)
+        delaySlider.doubleValue = v; Settings.delay = v
+        delayValueLabel.stringValue = "\(Int(v))s"
     }
 }
