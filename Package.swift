@@ -8,7 +8,7 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "RingMyMac",
-            path: "Sources/SlapMac",
+            path: "Sources/RingMyMac",
             resources: [
                 .copy("Resources"),
             ],

@@ -23,8 +23,8 @@ struct AccelReading {
     let reportCount: Int
 }
 
-final class SlapDetector {
-    var onSlap: (() -> Void)?
+final class KnockDetector {
+    var onKnock: (() -> Void)?
     var onReading: ((AccelReading) -> Void)?
     var onStatus: ((String) -> Void)?
 
@@ -33,8 +33,8 @@ final class SlapDetector {
 
     private var device: IOHIDDevice?
     private var reportBuffer: UnsafeMutablePointer<UInt8>?
-    private var lastSlapTime: Date = .distantPast
-    var slapCount: Int = 0
+    private var lastKnockTime: Date = .distantPast
+    var knockCount: Int = 0
     private var reportCount: Int = 0
 
     // High-pass filter state (removes gravity, keeps impacts)
@@ -51,7 +51,7 @@ final class SlapDetector {
 
         // Step 2: Find and open the accelerometer device (AppleSPUHIDDevice with usage=3)
         guard let device = findAccelerometer() else {
-            postStatus("Your Mac does not support Knocking.\nTo initiate a Ring, click the ✊ in the menubar and click \"Trigger Knock\".")
+            postStatus("Your Mac does not support Knocking.\nTo initiate a Ring, click the ✊ in the menubar and click \"Trigger Ring\".")
             return
         }
         self.device = device
@@ -77,7 +77,7 @@ final class SlapDetector {
         // Step 6: Schedule with run loop
         IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
 
-        postStatus("Accelerometer active — slap your MacBook!")
+        postStatus("Accelerometer active — knock on your MacBook!")
     }
 
     func stop() {
@@ -228,11 +228,11 @@ final class SlapDetector {
 
         if magnitude > threshold {
             let now = Date()
-            if now.timeIntervalSince(lastSlapTime) > cooldown {
-                lastSlapTime = now
-                slapCount += 1
+            if now.timeIntervalSince(lastKnockTime) > cooldown {
+                lastKnockTime = now
+                knockCount += 1
                 DispatchQueue.main.async { [weak self] in
-                    self?.onSlap?()
+                    self?.onKnock?()
                 }
             }
         }
@@ -245,7 +245,7 @@ final class SlapDetector {
     }
 
     private func postStatus(_ msg: String) {
-        print("[SlapMac] \(msg)")
+        print("[RingMyMac] \(msg)")
         DispatchQueue.main.async { [weak self] in
             self?.onStatus?(msg)
         }
@@ -263,6 +263,6 @@ private func reportCallback(
     reportLength: CFIndex
 ) {
     guard let context = context else { return }
-    let detector = Unmanaged<SlapDetector>.fromOpaque(context).takeUnretainedValue()
+    let detector = Unmanaged<KnockDetector>.fromOpaque(context).takeUnretainedValue()
     detector.handleReport(report, length: reportLength)
 }
