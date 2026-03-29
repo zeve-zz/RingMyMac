@@ -3,8 +3,8 @@ import Foundation
 
 final class UpdateChecker {
     // TODO: Replace with actual repo when published
-    static let repoOwner = "OWNER"
-    static let repoName = "ringmymac"
+    static let repoOwner = "zeve-zz"
+    static let repoName = "RingMyMac"
 
     static let lastCheckKey = "lastUpdateCheck"
 
