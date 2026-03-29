@@ -51,9 +51,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Build & Run
 
-- `swift build` — compile the app
-- `swift run` — build and launch (menu bar app, slap to ding)
+- `swift build -c release` — compile release build
+- `swift run` — build and launch (menu bar app, knock to ring)
 - Apple Silicon (M1+) required for accelerometer access
+- After every build: quit running app (`pkill -f RingMyMac`), rebuild .app bundle, and relaunch
+- Build + bundle + relaunch command:
+  ```
+  pkill -f RingMyMac; swift build -c release && rm -rf ~/Desktop/RingMyMac.app && mkdir -p ~/Desktop/RingMyMac.app/Contents/MacOS ~/Desktop/RingMyMac.app/Contents/Resources && cp .build/release/RingMyMac ~/Desktop/RingMyMac.app/Contents/MacOS/RingMyMac && cp -r .build/arm64-apple-macosx/release/RingMyMac_RingMyMac.bundle ~/Desktop/RingMyMac.app/Contents/Resources/ && open ~/Desktop/RingMyMac.app
+  ```
 
 ## Core Principles
 

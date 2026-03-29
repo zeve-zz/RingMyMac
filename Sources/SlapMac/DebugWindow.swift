@@ -382,8 +382,8 @@ final class SettingsWindow: NSWindowController {
     private func showIncomingCall() {
         playSound()
         let soundName = selectedSoundName()
-        let appLabel = soundName == "TeamsRing" ? "Microsoft Teams" : "FaceTime Audio"
-        let cw = IncomingCallWindow(callerName: currentCallerName(), subtitle: appLabel)
+        let callType: CallType = soundName == "TeamsRing" ? .teams : .facetime
+        let cw = IncomingCallWindow(callerName: currentCallerName(), callType: callType)
         cw.onAccept = { [weak self] in
             self?.audioPlayer?.stop()
             self?.appendLog("Call accepted")
